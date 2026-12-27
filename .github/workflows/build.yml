@@ -1,5 +1,5 @@
 
-name: shadPS4 Android ARM64 Build
+name: shadPS4 Android ARM64
 
 on:
   workflow_dispatch:
@@ -12,17 +12,22 @@ permissions:
   contents: read
 
 jobs:
-  build-android-arm64:
-    name: Build shadPS4 ARM64 Android
+  android-arm64:
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    env:
+      ANDROID_ABI: arm64-v8a
+      ANDROID_PLATFORM: android-26
+      NDK_VERSION: 27.2.12479018
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Install build dependencies
+      - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -31,21 +36,44 @@ jobs:
             git \
             python3 \
             pkg-config \
-            build-essential
+            build-essential \
+            unzip \
+            zip
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android NDK
+      - name: Accept SDK licenses
         run: |
-          sdkmanager "ndk;27.2.12479018"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+          yes | sdkmanager --licenses || true
 
-      - name: Initialize submodules
+      - name: Install NDK
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "ndk;${NDK_VERSION}"
+
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Verify toolchain
+        run: |
+          test -f "$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+          cmake --version
+          ninja --version
+
+      - name: Verify submodules
         run: |
           git submodule update --init --recursive
+          git submodule status
 
-      - name: Configure CMake ARM64
+      - name: Configure ARM64
         run: |
           cmake -S . -B build-android \
             -G Ninja \
@@ -55,25 +83,27 @@ jobs:
             -DANDROID_STL=c++_shared \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-            -DENABLE_QT_GUI=OFF \
             -DENABLE_DISCORD_RPC=OFF \
             -DENABLE_UPDATER=OFF \
             -DENABLE_TESTS=OFF \
             -DENABLE_SYSTEM_LIBRARIES=OFF
 
-      - name: Compile shadPS4
+      - name: Build
         run: |
           cmake --build build-android \
-            --parallel 2
+            --parallel 2 \
+            --verbose
 
-      - name: Inspect ARM64 binary
+      - name: Check artifacts
         run: |
-          find build-android -type f -executable
-          file build-android/shadps4
+          find build-android -type f \
+            \( -name "*.so" -o -name "shadps4" \) \
+            -print
 
-      - name: Upload ARM64 build
+      - name: Upload build
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: shadPS4-Android-ARM64
+          name: shadPS4-ARM64-Android
           path: build-android/
           if-no-files-found: error
